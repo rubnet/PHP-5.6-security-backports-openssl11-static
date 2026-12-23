@@ -302,7 +302,10 @@ build_php(){
 	fi
 	[ "$WITH_MCRYPT" = 1 ] && args+=(--with-mcrypt)
 	PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" PATH="$DEPS/bin:$PATH" \
-	./configure "${args[@]}" LIBS="-lssl -lcrypto -lz -lpthread -ldl -lrt" &&
+	./configure "${args[@]}" \
+		CPPFLAGS="-I$DEPS/include" \
+		LDFLAGS="-L$DEPS/lib" \
+		LIBS="-lssl -lcrypto -lz -lpthread -ldl -lrt" &&
 	make -j"$JOBS" && make install
 }
 
