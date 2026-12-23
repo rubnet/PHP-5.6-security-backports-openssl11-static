@@ -1,0 +1,43 @@
+name: php56-el6-static-openssl11
+
+on:
+  workflow_dispatch:
+    inputs:
+      backport_ref:
+        description: "分支名或 commit SHA（填 SHA 可钉死复现）"
+        required: false
+        default: "PHP-5.6-security-backports-openssl11"
+  schedule:
+    - cron: "0 3 * * 1"        # 每周一自动跟上游安全 backport 重编
+  push:
+    paths:
+      - "php56-security-backports-openssl11-static.sh"
+      - "ci/build-el6.sh"
+      - ".github/workflows/php56-el6.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest     # 必须 x86_64 runner，别选 arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4    # 在宿主 checkout，不要进 centos6 容器
+
+      - name: Build inside centos:6 (glibc 2.12 userland)
+        env:
+          BACKPORT_REF: ${{ inputs.backport_ref || 'PHP-5.6-security-backports-openssl11' }}
+          JOBS: "4"
+          SKIP_TLS_TEST: "1"   # CI 在海外，跳过 baidu 冒烟测试
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD:/work" -w /work \
+            -e BACKPORT_REF -e JOBS -e SKIP_TLS_TEST \
+            centos:6 bash /work/ci/build-el6.sh
+
+      - name: Upload artifact（失败也带日志）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: php56-openssl11-el6-x86_64
+          path: out/
+          if-no-files-found: warn
+          retention-days: 30
