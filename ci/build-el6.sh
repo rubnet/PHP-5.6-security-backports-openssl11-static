@@ -4,35 +4,59 @@ P=/usr/local/php56-openssl11
 OUT=/work/out
 mkdir -p "$OUT"
 
-# 让产物 php-fpm 默认 user=www（与宝塔/lnmp 一致）；服务器上没有 www 再改
+echo "== [diag] yum repos before fix =="
+ls -la /etc/yum.repos.d/ || true
+cat /etc/yum.repos.d/CentOS-Base.repo 2>/dev/null | head -20 || echo "(no CentOS-Base.repo)"
+
+# ---------- 强制修复 yum 源（不依赖主脚本的判断） ----------
+mkdir -p /etc/yum.repos.d.bak
+cp -a /etc/yum.repos.d/*.repo /etc/yum.repos.d.bak/ 2>/dev/null || true
+
+# 把所有现有 repo 禁用，避免 mirrorlist 干扰
+for f in /etc/yum.repos.d/*.repo; do
+    [ -f "$f" ] && sed -i 's/^enabled=1/enabled=0/' "$f"
+done
+
+cat > /etc/yum.repos.d/CentOS-Vault.repo <<'EOF'
+[C6.10-base]
+name=CentOS-6.10 - Base (vault)
+baseurl=http://vault.centos.org/6.10/os/$basearch/
+gpgcheck=0
+enabled=1
+
+[C6.10-updates]
+name=CentOS-6.10 - Updates (vault)
+baseurl=http://vault.centos.org/6.10/updates/$basearch/
+gpgcheck=0
+enabled=1
+
+[C6.10-extras]
+name=CentOS-6.10 - Extras (vault)
+baseurl=http://vault.centos.org/6.10/extras/$basearch/
+gpgcheck=0
+enabled=1
+EOF
+
+echo "== [diag] yum repos after fix =="
+cat /etc/yum.repos.d/CentOS-Vault.repo
+yum clean all
+yum makecache || { echo "ERROR: yum makecache failed"; exit 1; }
+
+# 预装关键工具，失败就立刻停，不要等到主脚本才报错
+yum install -y gcc make autoconf bison m4 patch perl pkgconfig \
+    libxml2-devel bzip2-devel readline-devel zlib-devel \
+    xz tar gzip curl ca-certificates which shadow-utils || {
+    echo "ERROR: base deps install failed"; exit 1;
+}
+# libjpeg 单独处理，不影响主流程
+yum install -y libjpeg-turbo-devel || yum install -y libjpeg-devel || true
+
+echo "== [diag] tool check =="
+for t in gcc make autoconf bison perl xz sha256sum curl; do
+    command -v "$t" >/dev/null && echo "OK: $t" || echo "MISSING: $t"
+done
+
+# ---------- 创建 www 用户（与宝塔/lnmp 一致） ----------
 if ! id www >/dev/null 2>&1; then
-	groupadd -f www
-	useradd -r -g www -s /sbin/nologin www
-fi
-
-bash /work/php56-security-backports-openssl11-static.sh \
-	-y --jobs "${JOBS:-4}" --fpm-user www --fpm-group www
-rc=$?
-
-# 成功失败都把日志带出去
-cp -a /var/tmp/php56-openssl11/logs "$OUT/logs" 2>/dev/null || true
-[ "$rc" -eq 0 ] || { echo "构建失败，看 out/logs/"; exit "$rc"; }
-
-echo "== 链接方案复核 =="
-"$P/bin/php" -n -r 'exit(strpos(OPENSSL_VERSION_TEXT,"1.1.1w")===0?0:1);' \
-	|| { echo "OpenSSL 不是 1.1.1w"; exit 1; }
-if ldd "$P/bin/php" | grep -Eq 'libssl|libcrypto|libcurl'; then
-	echo "ERROR: OpenSSL/curl 未静态"; exit 1
-fi
-ldd "$P/bin/php" | grep -q 'libc\.so\.6' || { echo "ERROR: glibc 非动态"; exit 1; }
-"$P/bin/php" -n --ri curl | grep -q 'OpenSSL/1.1.1w' \
-	|| { echo "ERROR: curl 与 PHP 不是同一份 OpenSSL"; exit 1; }
-echo "OK: OpenSSL/curl/zlib 静态 + glibc 动态"
-
-echo "== 打包 =="
-tar -C /usr/local -czf "$OUT/php56-openssl11-el6-x86_64.tar.gz" php56-openssl11
-cp "$P/BUILD-INFO.txt" "$OUT/"
-cp /etc/init.d/php-fpm56 "$OUT/"
-cp /etc/yum.repos.d/CentOS-Vault.repo "$OUT/" 2>/dev/null || true
-( cd "$OUT" && sha256sum php56-openssl11-el6-x86_64.tar.gz BUILD-INFO.txt > SHA256SUMS.txt )
-ls -lh "$OUT"
+    groupadd -f www
+    useradd -r -g www -s /
